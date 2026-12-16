@@ -32,13 +32,16 @@ jobs:
           node-version: '22'
       - name: Verify V7 (read only)
         env:
-          URL_V7: ${{ secrets.QZ_V7_ENDPOINT }}
+          URL_V7: https://qazvinjobs.ir/api/imports/v7/batch
           TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           const {URL_V7:url,TOKEN:key}=process.env
-          if(!/^https:\/\/(?:[a-z0-9-]+\.)*qazvinjobs\.ir\/api\/imports\/v7\/batch$/.test(url)||!key||key.length<32) throw Error('Check V7 secrets')
+          if(!key)throw Error('QZ_IMPORT_TOKEN در بخش Repository secrets ثبت نشده یا در دسترس نیست')
+          if(key.length<32)throw Error('رمز QZ_IMPORT_TOKEN کوتاه است. در هاست و گیت‌هاب یک رمز یکسان حداقل ۳۲ کاراکتری ثبت کنید')
+          if(!/^[!-~]+$/.test(key))throw Error('رمز باید انگلیسی و بدون فاصله باشد')
           const r=await fetch(url.replace(/batch$/,'status'),{headers:{'X-QZIH-Token':key},redirect:'error',signal:AbortSignal.timeout(20000)})
+          if(r.status===401)throw Error('سایت رمز را قبول نکرد. QZ_IMPORT_TOKEN هاست و گیت‌هاب را یکسان کنید')
           if(!r.ok)throw Error('V7 HTTP '+r.status)
           const b=await r.json()
           if(!b.ok||b.contract!=='qz-staging-v7'||b.draftOnly!==true)throw Error('V7 staging unavailable')
@@ -68,7 +71,8 @@ jobs:
               if(!row.emailExplicit)row.contacts.emails=[];
               const r=await fetch(ENDPOINT,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
                 headers:{'X-QZIH-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({items:[row]})});
-              if(!r.ok)throw Error('HTTP '+r.status);
+              if(r.status===401)throw Error('سایت رمز را قبول نکرد. QZ_IMPORT_TOKEN هاست و گیت‌هاب را یکسان کنید')
+          if(!r.ok)throw Error('HTTP '+r.status);
               const json=await r.json(),status=json.results?.[0]?.status;
               if(!['accepted','duplicates'].includes(status))throw Error('response');
               await writeFile('v7-counts',status+' '+(json.results[0].changed?'revision':'base')+'\\n',{flag:'a'});
@@ -86,7 +90,7 @@ jobs:
         if: inputs.mode != 'check'
         working-directory: QazvinJobs-Import-Crawler-0.6.15-LISTING-BADGE
         env:
-          QZIH_IMPORT_ENDPOINT: ${{ secrets.QZ_V7_ENDPOINT }}
+          QZIH_IMPORT_ENDPOINT: https://qazvinjobs.ir/api/imports/v7/batch
           QZIH_IMPORT_TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
           QZIH_SOURCES: ${{ inputs.source || 'both' }}
           QZIH_MAX_ACCEPT: ${{ inputs.mode == 'one' && '1' || '30' }}
