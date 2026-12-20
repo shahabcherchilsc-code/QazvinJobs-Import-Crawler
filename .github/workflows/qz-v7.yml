@@ -1,0 +1,125 @@
+name: QazvinJobs V7 private drafts
+on:
+  schedule:
+    - cron: '45 4,12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qazvinjobs-daily-crawler
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify V7 (read only)
+        env:
+          URL_V7: https://qazvinjobs.ir/api/imports/v7/batch
+          TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const {URL_V7:url,TOKEN:key}=process.env
+          if(!key)throw Error('QZ_IMPORT_TOKEN در بخش Repository secrets ثبت نشده یا در دسترس نیست')
+          if(key.length<32)throw Error('رمز QZ_IMPORT_TOKEN کوتاه است. در هاست و گیت‌هاب یک رمز یکسان حداقل ۳۲ کاراکتری ثبت کنید')
+          if(!/^[!-~]+$/.test(key))throw Error('رمز باید انگلیسی و بدون فاصله باشد')
+          const r=await fetch(url.replace(/batch$/,'status'),{headers:{'X-QZIH-Token':key},redirect:'error',signal:AbortSignal.timeout(20000)})
+          if(r.status===401)throw Error('سایت رمز را قبول نکرد. QZ_IMPORT_TOKEN هاست و گیت‌هاب را یکسان کنید')
+          if(!r.ok)throw Error('V7 HTTP '+r.status)
+          const b=await r.json()
+          if(!b.ok||b.contract!=='qz-staging-v7'||b.draftOnly!==true||b.mapping!==10)throw Error('V7 staging unavailable')
+          console.log('V7 staging reachable. No writes.')
+          JS
+      - name: Prepare isolated adapter for 0.6.15
+        run: |
+          echo '7f5964261a2d5b173db2a386fd0bae28f2df4018f5deecd836774f403cee3e3a  QazvinJobs-Import-Crawler-0.6.15-LISTING-BADGE.zip' | sha256sum -c -
+          unzip -q QazvinJobs-Import-Crawler-0.6.15-LISTING-BADGE.zip
+          cd QazvinJobs-Import-Crawler-0.6.15-LISTING-BADGE
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crawler.mjs')
+          s=p.read_text()
+          def repl(a,b):
+           global s
+           assert s.count(a)==1,a
+           s=s.replace(a,b)
+          repl("const DIVAR_AUTH_SESSION_ENDPOINT = process.env.QZIH_DIVAR_AUTH_SESSION_ENDPOINT || deriveDivarAuthEndpoint(ENDPOINT, 'session');","const DIVAR_AUTH_SESSION_ENDPOINT = '';")
+          repl("structured.contact_methods = contactMethodsFromContacts(contacts);","""structured.contact_methods = contactMethodsFromContacts(contacts);
+             const raw = data.structured || {};
+             for (const [k,v] of Object.entries({source_cooperation:raw.cooperation_type,source_experience:raw.experience_years,source_shift:raw.preferred_shift,source_salary_text:raw.salary_range,source_salary_structure:raw.salary_structure,source_education:raw.education_level})) {
+               if ((typeof v==='string' && v.trim()) || (Array.isArray(v)&&v.length)) structured[k]=v;
+             }
+             const pay=toEnglishDigits(String(raw.salary_range||'')).replace(/٫/g,'.').replace(/[,٬]/g,'').trim();
+             if(pay && !/روزانه|ساعتی|هفتگی|پروژه|ریال/.test(pay)){
+               const single=pay.match(/^(?:حقوق(?: ماهانه)?[:：]?\\s*)?(?:حداقل|حداکثر|از|تا)?\\s*(\\d+(?:\\.\\d+)?)\\s*(میلیون\\s*تومان|تومان)(?:\\s*(?:در ماه|ماهانه|ماهیانه))?$/);
+               if(single){const n=Number(single[1]);structured.salary_period=single[2].startsWith('میلیون')?'میلیون تومان / ماه':'تومان / ماه';if(/حداکثر|^تا/.test(pay))structured.salary_max=n;else if(/حداقل|^از/.test(pay))structured.salary_min=n;else structured.salary_min=structured.salary_max=n;}
+             }else if(/روزانه|ساعتی|هفتگی|پروژه|ریال/.test(pay)){delete structured.salary_min;delete structured.salary_max;delete structured.salary_period;}
+             const description=normalizeImportedDescription(data.sourceDescriptionText || raw.job_description || '').split('\\n').filter(line=>!/^تصویر\\s+[۰-۹0-9٠-٩]+\\s+از\\s+[۰-۹0-9٠-٩]+$/.test(line)&&!/^آگهی[‌ ]های (مشابه|مرتبط)$/.test(line)).join('\\n');
+             if (!description || data.sourceDescriptionKind==='fallback') {
+               await writeFile('v7-counts','review missing_description\\n',{flag:'a'});
+               continue;
+             }""")
+          repl("data.sourceDescriptionText || structured.job_description || divarScopedContent || data.contentText || data.title || ''","description")
+          repl("data.sourceDescriptionText || structured.job_description || divarScopedContent || data.contentText || ''","description")
+          repl("data.sourceDescriptionText || structured.job_description || data.contentText || ''","description")
+          repl("console.warn(`Multi-position mismatch: page declares ${declaredPositionCount}, parser found ${positionRows.length}. Falling back to single page draft to avoid wrong/duplicate drafts.`);\n     positionRows = [];","await writeFile('v7-counts','review position_mismatch\\n',{flag:'a'});\n     continue;")
+          # Maintain raw fields, remove exact gallery/navigation lines only; never use full page description.
+          a=s.index('async function sendBatch(');b=s.index('async function loadDivarAuthState(',a)
+          s=s[:a]+"async function sendBatch(items){\n if(!Array.isArray(items))throw Error('Invalid batch');\n const results=[];\n for(const item of items){\n  if(item?.role!=='employer'){results.push({status:'skipped_seeker'});continue}\n  try{\n   const {source,source_id,url,title,role,city,content_text,source_category,fields,contact_review_required,description_suspicious}=item;\n   if(!source||!source_id||!title||typeof content_text!=='string')throw Error('invalid_identity');\n   const list=(k,n)=>Array.isArray(item.contacts?.[k])?item.contacts[k].filter(x=>typeof x==='string'&&x.trim()).slice(0,n):[];\n   const emails=list('emails',1).filter(x=>content_text.includes(x));\n   const row={source,source_id,url,title,role,city,content_text,source_category,fields,contact_review_required,description_suspicious,\n    status:'draft',contacts:{phones:list('phones',2),emails,telegram:list('telegram',1),whatsapp:list('whatsapp',1),sms:source==='divar'?[]:list('sms',1)},emailExplicit:!!emails.length,fetchedAt:new Date().toISOString()};\n   const r=await fetch(ENDPOINT,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'X-QZIH-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({items:[row]})});\n   if(!r.ok)throw Error('http_'+r.status);\n   const json=await r.json(),out=json.results?.[0];\n   if(json.results?.length!==1||!['accepted','duplicates'].includes(out?.status))throw Error('invalid_response');\n   const count=async s=>writeFile('v7-counts',s+'\\n',{flag:'a'});\n   await count(out.status+' '+(out.changed?'revision':'base'));\n   for(const [k,v] of Object.entries({city,source_category,fields,content_text})){\n    if(!v||typeof v==='object'&&!Object.keys(v).length||typeof v==='string'&&!v.trim())await count('missing '+k);\n   }\n   if(Array.isArray(out.missing))for(const k of out.missing)if(/^[a-zA-Z]{1,40}$/.test(k))await count('receiver_missing '+k);\n   results.push(out);\n  }catch(e){\n   process.exitCode=1;\n   const code=/^(invalid_response|http_\\d{3}|invalid_identity)$/.test(e.message)?e.message:'transport_or_data';\n   await writeFile('v7-counts','error '+code+'\\n',{flag:'a'});\n   throw Error('V7 '+code);\n  }\n }\n return {results};\n}\n"+"\nasync function sendDiagnostics(){return true}\n"+s[b:]
+          p.write_text(s)
+          p=Path('source-parser.mjs')
+          s=p.read_text()
+          repl(" const divarDescription = source === 'divar'", """ const scopedDivarText = source === 'divar'
+             ? cleanMultiline(root.querySelector('.kt-description-row__text, [data-testid="description"]')?.innerText || '') : '';
+           const normalizedTitle = v => clean(v).replace(/^استخدام\\s+/u,'').replace(/\\s*[-–|].*دیوار.*$/iu,'').trim();
+           const jsonMatchesTitle = !jobPosting.title || normalizedTitle(jobPosting.title)===normalizedTitle(title);
+           const divarDescription = source === 'divar'""")
+          repl("""   ? sectionLines(
+                 ['توضیحات','شرح آگهی'],""","""   ? scopedDivarText || sectionLines(
+                 ['توضیحات','شرح آگهی'],""")
+          repl("""     ) || htmlToMultilineText(jobPosting?.description || '')
+             : '';""","""     ) || (jsonMatchesTitle ? htmlToMultilineText(jobPosting?.description || '') : '')
+             : '';""")
+          p.write_text(s)
+          PY
+          node --check crawler.mjs
+          node --check source-parser.mjs
+          npm install --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm test
+      - name: Stage drafts
+        working-directory: QazvinJobs-Import-Crawler-0.6.15-LISTING-BADGE
+        env:
+          QZIH_IMPORT_ENDPOINT: https://qazvinjobs.ir/api/imports/v7/batch
+          QZIH_IMPORT_TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
+          QZIH_SOURCES: both
+          QZIH_MAX_ACCEPT: '10'
+          QZIH_MAX_PAGES: '2'
+          QZIH_MAX_CANDIDATES: '50'
+          QZIH_RUN_LIMIT_MINUTES: '20'
+          QZIH_REQUIRE_KNOWN_AGE: '1'
+          QZIH_FRESHNESS_MODE: today_yesterday
+          QZIH_ENABLE_CONTROLLED_TEST: '0'
+          QZIH_ALLOW_CONTACT_REVIEW: '1'
+          TZ: Asia/Tehran
+        run: |
+          : > v7-counts
+          rc=0
+          node crawler.mjs > crawler-private.log 2>&1 || rc=$?
+          grep -E '^Candidate pages to inspect|^\[(ای‌استخدام|دیوار)\] (Discovery batch|No new cards after)' crawler-private.log | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+          rm -f crawler-private.log
+          if grep -q '^error ' v7-counts; then rc=1; fi
+          if [ ! -s v7-counts ]; then echo 'هیچ آگهی واجد شرایطی دریافت نشد؛ گزارش خزنده را بررسی کنید.' >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          grep -E '^(missing|receiver_missing|review|error) ' v7-counts | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
+          fresh=$(grep -c '^accepted base$' v7-counts || true)
+          edits=$(grep -c '^accepted revision$' v7-counts || true)
+          dup=$(grep -c '^duplicates ' v7-counts || true)
+          echo "پیش‌نویس جدید $fresh | نسخه تغییر یافته $edits | تکراری $dup" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$fresh" = 0 ]; then echo "::warning::No new base drafts. Check Summary."; fi
+          exit "$rc"
