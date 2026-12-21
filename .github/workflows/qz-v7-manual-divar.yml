@@ -168,6 +168,24 @@ jobs:
           s=s.replace("   const role = detectRole(roleEvidence);","   if(source==='divar' && /(?:اجاره.{0,35}(?:وسایل|تجهیزات|میز|صندلی|فضای کار|مکان|مغازه|مزون)|(?:وسایل|تجهیزات|میز|صندلی|فضای کار).{0,30}اجاره)/u.test(roleEvidence) && /پول پیش|شرایط.?اجاره|ودیعه|ماهی.{0,25}اجاره/u.test(roleEvidence)){await writeFile('v7-counts','review non_employment_rental\\n',{flag:'a'});continue;}\n   const role = detectRole(roleEvidence);")
           s=s.replace("if (!description || data.sourceDescriptionKind==='fallback')", "if (!description || data.sourceDescriptionKind==='fallback' || data.descriptionSuspicious===true)")
           p.write_text(s)
+          p=Path('source-parser.mjs')
+          s=p.read_text()
+          repl(' let jobPosting = {};',' let jobPosting = {}; let postingCount = 0; const singleHeading=document.querySelectorAll("h1").length===1 && clean(document.querySelector("h1").innerText);')
+          repl('const found = rows.find(row => {','const found = rows.filter(row => {')
+          repl('if (found) { jobPosting = found; break; }','if (found.length) { if(!postingCount)jobPosting=found[0]; postingCount+=found.length; }')
+          repl("jsonMatchesTitle ? htmlToMultilineText(jobPosting?.description||'')","""(jsonMatchesTitle || (postingCount===1 && !clean(jobPosting.title||'') && singleHeading && (!jobPosting.url || String(jobPosting.url).split(/[?#]/)[0]===location.href.split(/[?#]/)[0]))) ? htmlToMultilineText(jobPosting?.description||'')""")
+          p.write_text(s)
+          p=Path('tests/regressions.test.mjs')
+          p.write_text(p.read_text()+"""
+          browserTest('Divar ignores conflicting or ambiguous job descriptions', async () => {
+            const row={'@type':'JobPosting',description:'متن نامرتبط'};
+            for(const data of [[{...row,title:'راننده'}],[row,row],[{...row,url:'https://divar.ir/v/other'}]]){
+              await page.setContent('<main><h1>حسابدار</h1></main><script type="application/ld+json">'+JSON.stringify(data)+'</script>');
+              const result=await context.extractJob(page,'divar');
+              assert.ok(!result.sourceDescriptionText.includes('متن نامرتبط'));
+            }
+          });
+          """)
           PY
           node --check crawler.mjs
           node --check source-parser.mjs
