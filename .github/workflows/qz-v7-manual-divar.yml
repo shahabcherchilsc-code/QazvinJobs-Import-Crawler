@@ -1,8 +1,7 @@
 name: QazvinJobs V7 private drafts
 on:
   schedule:
-    - cron: '13 11 21 12 *' # temporary fallback 2026-12-21
-    - cron: '0 11 21 12 *' # temporary test 2026-12-21
+    - cron: '35 11 21 12 *'
     - cron: '0 6 * * *'
     - cron: '30 13 * * *'
   workflow_dispatch:
@@ -12,42 +11,29 @@ concurrency:
   group: qazvinjobs-daily-crawler
   cancel-in-progress: false
 jobs:
-  check_test:
+  test_date:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      actions: read
+    if: github.event.schedule == '35 11 21 12 *'
     outputs:
-      proceed: ${{ steps.guard.outputs.proceed }}
+      valid: ${{ steps.day.outputs.valid }}
     steps:
-      - id: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SLOT: ${{ github.event.schedule }}
+      - id: day
         run: |
-          set -euo pipefail
-          proceed=yes
-          case "$SLOT" in
-            '0 11 21 12 *'|'13 11 21 12 *')
-              if [[ $(date -u +%F) != 2026-12-21 ]]; then
-                proceed=no
-              else
-                prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/qz-v7-manual-divar.yml/runs?event=schedule&branch=main&status=success&per_page=50" --jq '.workflow_runs[] | select(.created_at >= "2026-12-21T11:00:00Z" and .created_at < "2026-12-21T13:30:00Z") | .id')
-                if [[ -n "$prior" ]]; then proceed=no; fi
-              fi ;;
-          esac
-          echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
-          echo "Schedule: $SLOT | Proceed: $proceed" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(date -u +%F)" = 2026-12-21 ]; then echo "valid=yes" >> "$GITHUB_OUTPUT"; fi
   staging:
-    needs: check_test
-    if: needs.check_test.outputs.proceed == 'yes'
+    needs: test_date
+    if: ${{ !cancelled() && (github.event.schedule != '35 11 21 12 *' || needs.test_date.outputs.valid == 'yes') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [divar, e-estekhdam]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: Verify V7 (read only)
@@ -64,7 +50,7 @@ jobs:
           if(r.status===401)throw Error('سایت رمز را قبول نکرد. QZ_IMPORT_TOKEN هاست و گیت‌هاب را یکسان کنید')
           if(!r.ok)throw Error('V7 HTTP '+r.status)
           const b=await r.json()
-          if(!b.ok||b.contract!=='qz-staging-v7'||b.draftOnly!==true||b.mapping!==10||b.sections!==1||b.strictContact!==true||b.divarManualContact!==true)throw Error('V7 staging unavailable')
+          if(!b.ok||b.contract!=='qz-staging-v7'||b.draftOnly!==true||b.mapping!==10||b.sections!==1||b.strictContact!==true||b.divarManualContact!==true)throw Error('نسخه گیرنده پیش نویس هاست سازگار نیست. نیاز به mapping 10 و divarManualContact دارد.')
           console.log('V7 staging reachable. No writes.')
           JS
       - name: Prepare isolated adapter for 0.6.15
@@ -206,8 +192,8 @@ jobs:
         env:
           QZIH_IMPORT_ENDPOINT: https://qazvinjobs.ir/api/imports/v7/batch
           QZIH_IMPORT_TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
-          QZIH_SOURCES: both
-          QZIH_MAX_ACCEPT: '10'
+          QZIH_SOURCES: ${{ matrix.source }}
+          QZIH_MAX_ACCEPT: '5'
           QZIH_MAX_PAGES: '2'
           QZIH_MAX_CANDIDATES: '50'
           QZIH_RUN_LIMIT_MINUTES: '20'
@@ -220,14 +206,22 @@ jobs:
           : > v7-counts
           rc=0
           node crawler.mjs > crawler-private.log 2>&1 || rc=$?
-          grep -E '^Candidate pages to inspect|^\[(ای‌استخدام|دیوار)\] (Discovery batch|No new cards after)' crawler-private.log | head -40 >> "$GITHUB_STEP_SUMMARY" || true
           rm -f crawler-private.log
-          if grep -q '^error ' v7-counts; then rc=1; fi
-          if [ ! -s v7-counts ]; then echo 'هیچ آگهی واجد شرایطی دریافت نشد؛ گزارش خزنده را بررسی کنید.' >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
-          grep -E '^(missing|receiver_missing|review|error) ' v7-counts | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
           fresh=$(grep -c '^accepted base$' v7-counts || true)
           edits=$(grep -c '^accepted revision$' v7-counts || true)
           dup=$(grep -c '^duplicates ' v7-counts || true)
-          echo "پیش‌نویس جدید $fresh | نسخه تغییر یافته $edits | تکراری $dup" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$fresh" = 0 ]; then echo "::warning::No new base drafts. Check Summary."; fi
-          exit "$rc"
+          title=دیوار
+          if [ "$QZIH_SOURCES" = e-estekhdam ]; then title=ای‌استخدام; fi
+          echo "### $title | پیش‌نویس جدید $fresh | تغییرات $edits | تکراری $dup" >> "$GITHUB_STEP_SUMMARY"
+          echo "$QZIH_SOURCES | new=$fresh updated=$edits duplicates=$dup"
+          if [ -s run-summary.json ]; then
+            node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          import fs from 'node:fs'
+          const s=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
+          console.log('بررسی شده '+Number(s.inspected)+' | قدیمی '+Number(s.too_old)+' | بدون تماس '+Number(s.no_contact)+' | خطای پردازش '+Number(s.errors))
+          JS
+          fi
+          grep -E '^(missing|receiver_missing|review|error) [a-zA-Z0-9_]+$' v7-counts | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
+          if grep -q '^error ' v7-counts || [ "$rc" != 0 ]; then echo "::error::خطا در دریافت یا ارسال آگهی"; exit 1; fi
+          if [ "$((fresh+edits+dup))" = 0 ]; then echo "::error::هیچ پاسخی برای ثبت آگهی دریافت نشد. گزارش Summary را ببینید."; exit 1; fi
+          if [ "$fresh" = 0 ]; then echo "::warning::پیش‌نویس جدید ثبت نشد. موارد تکراری یا تغییرات را ببینید."; fi
