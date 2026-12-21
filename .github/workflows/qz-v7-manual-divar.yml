@@ -1,6 +1,7 @@
 name: QazvinJobs V7 private drafts
 on:
   schedule:
+    - cron: '6 11 21 12 *' # temporary test 2026-12-21
     - cron: '0 6 * * *'
     - cron: '30 13 * * *'
   workflow_dispatch:
