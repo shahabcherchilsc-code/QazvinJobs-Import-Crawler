@@ -1,9 +1,5 @@
 name: QazvinJobs V7 private drafts
 on:
-  schedule:
-    - cron: '35 11 21 12 *'
-    - cron: '0 6 * * *'
-    - cron: '30 13 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,18 +7,7 @@ concurrency:
   group: qazvinjobs-daily-crawler
   cancel-in-progress: false
 jobs:
-  test_date:
-    runs-on: ubuntu-24.04
-    if: github.event.schedule == '35 11 21 12 *'
-    outputs:
-      valid: ${{ steps.day.outputs.valid }}
-    steps:
-      - id: day
-        run: |
-          if [ "$(date -u +%F)" = 2026-12-21 ]; then echo "valid=yes" >> "$GITHUB_OUTPUT"; fi
   staging:
-    needs: test_date
-    if: ${{ !cancelled() && (github.event.schedule != '35 11 21 12 *' || needs.test_date.outputs.valid == 'yes') }}
     strategy:
       fail-fast: false
       matrix:
