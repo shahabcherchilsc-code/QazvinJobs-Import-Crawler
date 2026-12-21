@@ -242,6 +242,46 @@ jobs:
            assert.ok(rows[0].requirements.includes('اکسل')&&!rows[0].requirements.includes('فروش'));
           });
           ''')
+
+          p=Path('source-parser.mjs')
+          s=p.read_text()
+          a=s.index(' const cleanDivarBody =')
+          b=s.index(' const normalizedTitle',a)
+          s=s[:a]+r''' const cleanDivarBody = value => cleanMultiline(value).split(/[\n•]/).map(x=>x.trim()).filter(x=>x&&!/^(?:انتشار آگهی|آخرین (?:به روز رسانی|به روزرسانی|بروزرسانی|بروز رسانی)|تاریخ انتشار|تاریخ ثبت|بروزرسانی|به روزرسانی|نشان کردن|گزارش آگهی|اطلاعات تماس|چت و تماس|تصویر [۰-۹0-9]+ از [۰-۹0-9]+)(?:\s*[:：]|\s+[۰-۹0-9]|$)/u.test(clean(x))).join('\n');
+          '''+s[b:]
+          repl(" const divarDescription = source === 'divar' ? [",r''' const descNodes=Array.from(root.querySelectorAll('.kt-description-row__text,.kt-description-row p,[data-testid="description"]')).filter(n=>!n.closest('aside,nav,footer')&&!n.parentElement?.closest('[data-testid="description"],.kt-description-row__text'));
+           const divarDescription = source === 'divar' ? [''')
+          a=s.index(' ...Array.from(root.querySelectorAll(\'.kt-description-row')
+          b=s.index(' sectionLines(',a)
+          s=s[:a]+r''' descNodes.map(n=>n.innerText||n.textContent||'').join('\n'),
+          '''+s[b:]
+          repl(' const extractCompanyFromHiringLine =',r''' if(source==='divar'){
+            const aliases={'ساعات کار':'ساعات کاری','ساعت کار':'ساعات کاری','جنسیت مورد نیاز':'جنسیت','نوع شغل':'نوع همکاری','سابقه مورد نیاز':'سابقه کار','دستمزد':'حقوق','وضعیت نظام وظیفه':'وضعیت سربازی'};
+            for(const n of root.querySelectorAll('.kt-base-row,.kt-unexpandable-row,.kt-group-row-item,[data-testid="attribute"]')){
+             const pair=Array.from(n.children).map(x=>clean(x.innerText||x.textContent)).filter(Boolean);
+             if(pair.length!==2)continue;
+             const k=pair[0].replace(/[:：]$/,'').trim(),key=aliases[k]||knownLabels.find(v=>normalizeLabel(v)===normalizeLabel(k));
+             if(key&&pair[1].length<200&&!knownLabels.includes(pair[1]))labelValues[key]=pair[1];
+            }
+           }
+           const extractCompanyFromHiringLine =''')
+          p.write_text(s)
+          p=Path('crawler.mjs')
+          s=p.read_text()
+          repl('   const pay=toEnglishDigits(String(raw.salary_range',r'''   for(const k of ['cooperation_type','gender_preference','military_status','work_hours','address_detail','study_field','experience_years','salary_range','salary_structure','responsibilities','technical_skills','requirements','benefits_description','education_level']){
+               if(typeof raw[k]==='string'&&raw[k].trim()) structured['qz_'+k]=raw[k].trim().slice(0,8000);
+             }
+             const pay=toEnglishDigits(String(raw.salary_range''')
+          p.write_text(s)
+          p=Path('tests/regressions.test.mjs')
+          p.write_text(p.read_text()+'''
+          browserTest('Divar keeps all real description paragraphs and ignores last update',async()=>{
+           await page.setContent('<main><h1>کارگر فنی بازنشسته</h1><div class="kt-base-row"><span>جنسیت</span><span>فرقی نمی‌کند</span></div><div class="kt-base-row"><span>ساعات کار</span><span>۸ تا ۱۷</span></div><div class="kt-description-row"><p>آخرین بروزرسانی: ۳۰ آذر</p><p>به کارگر فنی بازنشسته نیاز داریم</p><p>محل کار قزوین است</p></div></main>');
+           const j=await context.extractJob(page,'divar');
+           assert.match(j.sourceDescriptionText,/کارگر فنی/);assert.match(j.sourceDescriptionText,/محل کار/);assert.doesNotMatch(j.sourceDescriptionText,/آذر/);
+           assert.equal(j.structured.work_hours,'۸ تا ۱۷');assert.match(j.structured.gender_preference,/فرقی/);
+          });
+          ''')
           PY
           node --check crawler.mjs
           node --check source-parser.mjs
