@@ -1,5 +1,9 @@
 name: QazvinJobs V7 private drafts
+run-name: ${{ github.event_name == 'push' && 'آزمایش خودکار پس از نصب' || 'انتقال آگهی به پیش‌نویس' }}
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qz-v7-manual-divar.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -269,16 +273,28 @@ jobs:
           dup=$(grep -c '^duplicates ' v7-counts || true)
           title=دیوار
           if [ "$QZIH_SOURCES" = e-estekhdam ]; then title=ای‌استخدام; fi
-          echo "### $title | پیش‌نویس جدید $fresh | تغییرات $edits | تکراری $dup" >> "$GITHUB_STEP_SUMMARY"
-          echo "$QZIH_SOURCES | new=$fresh updated=$edits duplicates=$dup"
-          if [ -s run-summary.json ]; then
-            node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          export SOURCE_TITLE="$title"
+          node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
           import fs from 'node:fs'
-          const s=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
-          console.log('بررسی شده '+Number(s.inspected)+' | قدیمی '+Number(s.too_old)+' | بدون تماس '+Number(s.no_contact)+' | خطای پردازش '+Number(s.errors))
+          const lines=fs.readFileSync('v7-counts','utf8').trim().split(/\r?\n/)
+          const count=k=>lines.filter(x=>x===k||x.startsWith(k+' ')).length
+          const n=count('accepted base'),v=count('accepted revision'),d=count('duplicates'),errors=count('error')
+          const skipped=lines.filter(x=>x.startsWith('review ')&&!x.startsWith('review rejected_')).length
+          console.log('### '+process.env.SOURCE_TITLE+' | پیش‌نویس تازه '+n)
+          console.log('زمان گزارش در ایران '+new Date().toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}))
+          console.log('\n| پیش‌نویس تازه | تغییرات منبع | تکراری | کنار گذاشته‌شده پیش از ارسال | خطای ارسال |\n|---|---|---|---|---|')
+          console.log('| '+[n,v,d,skipped,errors].join(' | ')+' |\n')
+          console.log('فقط ستون اول به تعداد آگهی‌های تازه اضافه می‌شود. [مشاهده پنل](https://qazvinjobs.ir/qz-imports.html)\n')
+          if(fs.existsSync('run-summary.json')){
+            const stats=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
+            console.log('صفحه‌های بررسی‌شده '+Number(stats.inspected)+'، قدیمی '+Number(stats.too_old)+'، بدون تماس '+Number(stats.no_contact)+'، خطای پردازش '+Number(stats.errors)+'\n')
+          }
+          for(const [key,label] of Object.entries({'review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
+            if(count(key))console.log('- '+label+' — '+count(key))
+          }
+          console.log('\nیک آگهی ممکن است چند مورد ناقص داشته باشد. تعداد فیلدهای ناقص را با تعداد آگهی‌ها جمع نکنید.')
+          for(const line of new Set(lines))if(/^(error|receiver_missing|review|missing) [a-zA-Z0-9_]+$/.test(line))console.log('\n    '+count(line)+' '+line)
           JS
-          fi
-          grep -E '^(missing|receiver_missing|review|error) [a-zA-Z0-9_]+$' v7-counts | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
           if grep -q '^error ' v7-counts || [ "$rc" != 0 ]; then echo "::error::خطا در دریافت یا ارسال آگهی"; exit 1; fi
           if [ "$((fresh+edits+dup))" = 0 ] && grep -q '^review ' v7-counts; then
             echo 'هیچ آگهی قابل انتقال نبود. موارد کنار گذاشته‌شده را در گزارش ببینید.' >> "$GITHUB_STEP_SUMMARY"
