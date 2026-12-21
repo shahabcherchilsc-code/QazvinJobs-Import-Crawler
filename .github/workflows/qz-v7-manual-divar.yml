@@ -186,6 +186,58 @@ jobs:
             }
           });
           """)
+
+          p=Path('crawler.mjs')
+          s=p.read_text()
+          a=s.index('   const text = normalizeDigits(',s.index('async function extractEEstekhdamDeclaredPositionCount'))
+          b=s.index('   return 0;',a)
+          s=s[:a]+r'''   const copy=root.cloneNode(true);
+             for(const node of copy.querySelectorAll('nav,aside,footer,[role="navigation"],[role="tablist"],[class*="similar" i],[class*="related" i]'))node.remove();
+             const text=normalizeDigits(copy.textContent).replace(/‌/g,' ');
+             const explicit=text.match(/(?:تعداد\s*موقعیت(?:\s*های?)?(?:\s*شغلی)?\s*[:：]?\s*|موقعیت\s*شغلی\s*[:：]\s*)(\d{1,2})(?!\d)/u);
+             if(explicit)return Number(explicit[1]);
+             const heading=copy.querySelector('h1')?.textContent||'';
+             const n=normalizeDigits(heading).match(/(\d{1,2})\s*(?:عنوان|موقعیت|ردیف)\s*شغلی/u);
+             if(n)return Number(n[1]);
+             const badge=text.match(/آگهی\s*ها\s*[(（]\s*(\d{1,2})\s*[)）]/u);
+             if(badge && Number(badge[1])===1)return 1;
+             if(badge && /چند\s*(عنوان|موقعیت)|عناوین شغلی|ردیف های شغلی/u.test(heading))return Number(badge[1]);
+          '''+s[b:]
+          repl('   // 3) Last-resort semantic row detection.',r'''   const cards=queryAd('section,article,[role="tabpanel"],[data-position]').filter(n=>!n.contains(boundary)&&n.querySelector('h2,h3,h4'));
+             for(const card of cards){
+               if(cards.some(x=>x!==card&&card.contains(x)))continue;
+               const heading=card.querySelector('h2,h3,h4');
+               const t=clean(heading.innerText);
+               if(!t||/مشابه|درباره شرکت|شرایط احراز|تسهیلات|سایر آگهی/.test(t))continue;
+               const block=cleanBlock(card.innerText);
+               if(!block.startsWith(t)||!/(شرایط احراز|نوع همکاری|جنسیت)/.test(block))continue;
+               if((block.match(/شرایط احراز/g)||[]).length>1)continue;
+               const body=block.slice(t.length).replace(/(نوع همکاری|جنسیت|نوع قرارداد)\s*\n/g,'$1: ');
+               const [req,benefit]=body.split(/\n(?:مزایا|تسهیلات)(?: و مزایا)?\s*\n/);
+               if(!positions.some(p=>norm(p.title)===norm(t)))addPosition(t,req,benefit||'',block,parseInlineFacts(body));
+             }
+             if(positions.length>1)return positions;
+             // 3) Last-resort semantic row detection.''')
+          repl("   const ti = headerIndex(texts, [", "   const ti = headerIndex(texts, [/^عنوان شغل$|^ردیف شغلی$|^سمت$|^شغل$/u,")
+          repl('   const ri = headerIndex(texts, [','   const ri = headerIndex(texts, [/شرایط مورد نیاز|شرح شغل|شرایط استخدام/u,')
+          repl("   ? await extractEEstekhdamPositionRows(detailPage)","   ? await extractEEstekhdamPositionRows(detailPage)")
+          repl("     await writeFile('v7-counts','review position_mismatch", "     await detailPage.waitForTimeout(1200);\n     positionRows=await extractEEstekhdamPositionRows(detailPage);\n     if(positionRows.length!==declaredPositionCount){\n     await writeFile('v7-counts','review position_mismatch")
+          repl("     continue;\n   }\n }\n if (source === 'e-estekhdam' && CONTROLLED_TEST_FROM_HUB)", "     continue;\n     }\n   }\n }\n if (source === 'e-estekhdam' && CONTROLLED_TEST_FROM_HUB)")
+          p.write_text(s)
+          p=Path('tests/regressions.test.mjs')
+          p.write_text(p.read_text()+'''
+          browserTest('company count is not a vacancy count',async()=>{
+           await page.setContent('<main><h1>فروشنده</h1><p>آگهی‌ها (۸)</p><p>شرایط احراز</p><p>مهارت فروش</p></main>');
+           assert.equal(await context.extractEEstekhdamDeclaredPositionCount(page),0);
+          });
+          browserTest('explicit count takes precedence and two cards stay separate',async()=>{
+           await page.setContent('<main><h1>استخدام ۲ عنوان شغلی</h1><p>آگهی‌ها (۸)</p><section><h2>حسابدار</h2><p>جنسیت</p><p>خانم</p><p>مهارت اکسل</p></section><section><h2>فروشنده</h2><p>نوع همکاری</p><p>پاره وقت</p><p>مهارت فروش</p></section></main>');
+           assert.equal(await context.extractEEstekhdamDeclaredPositionCount(page),2);
+           const rows=await context.extractEEstekhdamPositionRows(page);
+           assert.equal(rows.length,2);
+           assert.ok(rows[0].requirements.includes('اکسل')&&!rows[0].requirements.includes('فروش'));
+          });
+          ''')
           PY
           node --check crawler.mjs
           node --check source-parser.mjs
@@ -199,8 +251,8 @@ jobs:
           QZIH_IMPORT_TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
           QZIH_SOURCES: ${{ matrix.source }}
           QZIH_MAX_ACCEPT: '5'
-          QZIH_MAX_PAGES: '2'
-          QZIH_MAX_CANDIDATES: '50'
+          QZIH_MAX_PAGES: '4'
+          QZIH_MAX_CANDIDATES: '80'
           QZIH_RUN_LIMIT_MINUTES: '20'
           QZIH_REQUIRE_KNOWN_AGE: '1'
           QZIH_FRESHNESS_MODE: today_yesterday
@@ -228,5 +280,10 @@ jobs:
           fi
           grep -E '^(missing|receiver_missing|review|error) [a-zA-Z0-9_]+$' v7-counts | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
           if grep -q '^error ' v7-counts || [ "$rc" != 0 ]; then echo "::error::خطا در دریافت یا ارسال آگهی"; exit 1; fi
+          if [ "$((fresh+edits+dup))" = 0 ] && grep -q '^review ' v7-counts; then
+            echo 'هیچ آگهی قابل انتقال نبود. موارد کنار گذاشته‌شده را در گزارش ببینید.' >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::هیچ پیش‌نویسی ثبت نشد. موارد نیازمند بررسی وجود دارد."
+            exit 0
+          fi
           if [ "$((fresh+edits+dup))" = 0 ]; then echo "::error::هیچ پاسخی برای ثبت آگهی دریافت نشد. گزارش Summary را ببینید."; exit 1; fi
           if [ "$fresh" = 0 ]; then echo "::warning::پیش‌نویس جدید ثبت نشد. موارد تکراری یا تغییرات را ببینید."; fi
