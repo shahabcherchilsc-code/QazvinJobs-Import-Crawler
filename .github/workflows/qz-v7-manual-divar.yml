@@ -99,7 +99,7 @@ jobs:
           a=s.index(" let eEstekhdamDescription = '';");b=s.index('   // The introductory company sentence',a)
           s=s[:a]+''' let eEstekhdamDescription = '', eEstekhdamRequirements = '', eEstekhdamSkills = '', eEstekhdamResponsibilities = '', eEstekhdamBenefits = '', eEstekhdamWorkHours = '', eEstekhdamAddress = '', eEstekhdamIntroLine = '';
            if (source === 'e-estekhdam') {
-             const groups=[['شرایط احراز'],['توانمندی ها','توانمندی های مورد نیاز','مهارت ها','مهارت های مورد نیاز','مهارت های تخصصی'],['انتظارات و شرح وظایف','شرح وظایف','وظایف و مسئولیت ها','مسئولیت ها'],['ساعات کاری','ساعت کاری'],['تسهیلات و مزایا','سایر مزایا','مزایا'],['محل کار','آدرس'],['اطلاعات تماس','نحوه ارتباط','آگهی های استخدام مشابه','آگهی های مشابه']];
+             const groups=[['شرایط احراز'],['توانمندی ها','توانمندی های مورد نیاز','مهارت ها','مهارت های مورد نیاز','مهارت های تخصصی'],['وظایف','شرح مسئولیت ها','وظایف و مسئولیت‌ها','انتظارات و شرح وظایف','شرح وظایف','وظایف و مسئولیت ها','مسئولیت ها'],['ساعات کاری','ساعت کاری'],['تسهیلات و مزایا','سایر مزایا','مزایا'],['محل کار','آدرس','آدرس محل کار','نشانی محل کار'],['اطلاعات تماس','نحوه ارتباط','آگهی های استخدام مشابه','آگهی های مشابه']];
              const all=groups.flat();
              const scoped = names=>{
                const wanted=names.map(normalizeLabel);
@@ -286,12 +286,14 @@ jobs:
           p=Path('source-parser.mjs')
           s=p.read_text()
           repl(' const extractCompanyFromHiringLine =',r''' if(source==='divar'){
+            const loc=Array.from(root.querySelectorAll('.kt-page-title__subtitle,[data-testid="post-subtitle"]')).map(n=>clean(n.innerText).match(/در قزوین[،,] *([آ-ی‌ ]{2,55})$/u)?.[1]).filter(Boolean);
+            if(!labelValues['آدرس']&&!labelValues['محل کار']&&loc.length===1)labelValues['آدرس']='قزوین، '+loc[0];
             const spec=[
              ['نوع همکاری',/^(نوع همکاری|نوع قرارداد|همکاری)$/, /^(?:تمام وقت|تماموقت|پاره وقت|پارهوقت|نیمه وقت|نیم وقت|دورکاری|کارآموزی|قراردادی)$/],
-             ['سابقه کار',/^(?:سابقه(?: کار| کاری)?(?: مورد نیاز| موردنیاز)?|میزان سابقه کار)$/, /^(?:بدون نیاز به سابقه(?: کار)?|بدون سابقه|نیاز ندارد|ندارد|کمتر از یک سال|(?:حداقل |بیش از )?[۰-۹0-9]+(?: تا [۰-۹0-9]+)? سال(?: سابقه(?: کار)?)?)$/],
+             ['سابقه کار',/^(?:سابقه(?: کار| کاری)?(?: مورد نیاز| موردنیاز)?|میزان سابقه کار)$/, /^(?:بدون نیاز به سابقه(?: کار)?|بدون سابقه|نیاز ندارد|ندارد|کمتر از (?:یک|[۰-۹0-9]+) سال|(?:حداقل |بیش از )?[۰-۹0-9]+(?: تا [۰-۹0-9]+)? سال(?: سابقه(?: کار)?)?)$/],
              ['جنسیت',/^جنسیت(?: مورد نظر| مورد نیاز)?$/, /^(?:آقا|خانم|زن|مرد|فرقی نمی کند|فرقی ندارد|آقا و خانم|خانم و آقا|فرقی نمیکند)$/],
              ['شیفت کاری',/^شیفت(?: کاری)?$/, /^(?:روز|شب|صبح|چرخشی|شناور)$/],
-             ['شیوه پرداخت',/^(?:شیوه|نوع|روش) پرداخت$/, /^(?:ماهانه|روزانه|هفتگی|ساعتی|پورسانتی|ثابت|توافقی)$/],
+             ['شیوه پرداخت',/^(?:شیوه|نحوه|نوع|روش) پرداخت$/, /^(?:ماهانه|روزانه|هفتگی|ساعتی|پورسانتی|ثابت|توافقی)$/],
              ['ساعات کاری',/^ساعت(?: کار| کاری)|^ساعات کار(?:ی)?$/, /^(?=.{3,100}$).*[۰-۹0-9].*$/]
             ];
             const normQ=x=>clean(x).replace(/[:：]$/,'').replace(/ي/g,'ی').replace(/ك/g,'ک').trim();
@@ -324,6 +326,18 @@ jobs:
            await page.setContent('<main><h1>استخدام پیک موتوری</h1><table><tr><th>نوع همکاری</th><th>سابقه کار</th></tr><tr><td>تمام‌وقت</td><td>بدون نیاز به سابقه</td></tr></table><div><span>جنسیت</span><strong>آقا</strong></div><div class="kt-description-row"><p>برای ارسال سفارشات به پیک موتوری نیاز داریم</p></div><aside>پاره وقت</aside></main>');
            const j=await context.extractJob(page,'divar');
            assert.equal(j.structured.cooperation_type,'تمام وقت');assert.equal(j.structured.experience_years,'بدون نیاز به سابقه');assert.equal(j.structured.gender_preference,'آقا');
+          });
+          ''')
+          p.write_text(p.read_text()+'''
+          browserTest('Divar waiter',async()=>{
+           await page.setContent('<main><h1>جذب نیرو ویتر کمک آشپز</h1><div class="kt-page-title__subtitle">۲ ساعت پیش در قزوین، نمونه</div><div>نوع همکاری</div><div>پاره وقت</div><div>سابقه کار</div><div>کمتر از ۱ سال</div><div>نحوه پرداخت</div><div>ماهانه</div><div class="kt-description-row">برای رستوران به ویتر نیاز داریم</div></main>');
+           const j=(await context.extractJob(page,'divar')).structured;
+           assert.equal(j.experience_years,'کمتر از ۱ سال');assert.equal(j.salary_structure,'ماهانه');assert.equal(j.address_detail,'قزوین، نمونه');assert.equal(j.cooperation_type,'پاره وقت');
+          });
+          browserTest('E-estekhdam QC inspector',async()=>{
+           await page.setContent('<main><h1>بازرس کنترل کیفیت</h1><section><h3>شرایط احراز</h3><p>کارشناسی در رشته مکانیک</p></section><section><h3>وظایف</h3><p>کنترل قطعات</p></section><section><h3>آدرس محل کار</h3><p>شهرک صنعتی کاسپین</p></section><section><h3>ساعات کاری</h3><p>۸ تا ۱۶</p></section></main>');
+           const j=(await context.extractJob(page,'e-estekhdam')).structured;
+           assert.equal(j.responsibilities,'کنترل قطعات');assert.equal(j.address_detail,'شهرک صنعتی کاسپین');assert.equal(j.work_hours,'۸ تا ۱۶');assert.match(j.requirements,/مکانیک/);
           });
           ''')
           PY
