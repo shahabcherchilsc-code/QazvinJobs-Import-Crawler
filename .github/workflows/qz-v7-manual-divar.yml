@@ -27,6 +27,7 @@ jobs:
           node-version: '22'
       - name: Verify V7 (read only)
         env:
+          QZ_SOURCE: ${{ matrix.source }}
           URL_V7: https://qazvinjobs.ir/api/imports/v7/batch
           TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
         run: |
@@ -35,10 +36,23 @@ jobs:
           if(!key)throw Error('QZ_IMPORT_TOKEN در بخش Repository secrets ثبت نشده یا در دسترس نیست')
           if(key.length<32)throw Error('رمز QZ_IMPORT_TOKEN کوتاه است. در هاست و گیت‌هاب یک رمز یکسان حداقل ۳۲ کاراکتری ثبت کنید')
           if(!/^[!-~]+$/.test(key))throw Error('رمز باید انگلیسی و بدون فاصله باشد')
-          const r=await fetch(url.replace(/batch$/,'status'),{headers:{'X-QZIH-Token':key},redirect:'error',signal:AbortSignal.timeout(20000)})
-          if(r.status===401)throw Error('سایت رمز را قبول نکرد. QZ_IMPORT_TOKEN هاست و گیت‌هاب را یکسان کنید')
-          if(!r.ok)throw Error('V7 HTTP '+r.status)
-          const b=await r.json()
+          let b
+          for(let attempt=1;attempt<=3;attempt++){
+            let r
+            try{
+              r=await fetch(url.replace(/batch$/,'status'),{headers:{'X-QZIH-Token':key},redirect:'error',signal:AbortSignal.timeout(20000)})
+              if(r.ok){b=await r.json();break}
+            }catch{}
+            const reason=r?.ok?'Invalid JSON':r?'HTTP '+r.status:'Network or timeout'
+            console.log('V7 status attempt '+attempt+' '+reason)
+            if(attempt===3||(r&&!r.ok&&![408,429,500,502,503,504].includes(r.status))){
+              const msg='V7 status failed before import: '+reason
+              console.log('::error::'+msg)
+              ;(await import('node:fs')).appendFileSync(process.env.GITHUB_STEP_SUMMARY,'### '+process.env.QZ_SOURCE+' — بررسی اولیه ناموفق\n'+msg+'\n')
+              throw Error(msg)
+            }
+            await new Promise(resolve=>setTimeout(resolve,attempt*6000))
+          }
           if(b?.ok!==true||b.contract!=='qz-staging-v7'||b.draftOnly!==true)throw Error('گیرندهٔ مخصوص پیش‌نویس تأیید نشد')
           const full=b.mapping===10&&b.sections===1&&b.strictContact===true&&b.divarManualContact===true
           if(!full)console.log('V7 draft compatibility mode. Contact checks enforced before sending; review fields in panel.')
