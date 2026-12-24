@@ -376,9 +376,43 @@ jobs:
           QZIH_ALLOW_CONTACT_REVIEW: '1'
           TZ: Asia/Tehran
         run: |
+          if [ "$QZIH_SOURCES" = e-estekhdam ]; then
+            node --input-type=module <<'DIAG'
+          import fs from 'node:fs'
+          const src=fs.readFileSync('crawler.mjs','utf8')
+          const nav="await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });"
+          const end='console.log(JSON.stringify({\n discovered: discovered.size,'
+          const updated=src.replace(nav,`for(let attempt=1;attempt<=2;attempt++){
+           try{
+           const res=await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000})
+           await page.waitForTimeout(1400)
+           const links=await page.locator('main a[href]').count()
+           const len=await page.evaluate(()=>document.body?.innerText.trim().length||0)
+           const status=res?.status()||0
+           console.log('::notice::E-Estekhdam HTTP '+status+' | text length '+len+' | main links '+links)
+           if(attempt===2||len||status!==200)break
+           }catch(e){
+           console.log('::warning::E-Estekhdam '+(e.name==='TimeoutError'?'timeout':e.message.includes('Download is starting')?'download instead of HTML':'navigation failed'))
+           if(attempt===2)throw e
+           }
+           await page.waitForTimeout(5000)
+          }`).replace(end,`{
+           const stats=sourceStats['e-estekhdam']||{}
+           const safe=['pages_scanned','inspected','previously_imported','too_old','unknown_age','easy_apply_skipped','application_unknown','no_location','no_contact','login_required','identity_mismatch'].map(k=>k+'='+Number(stats[k]||0)).join(' ')
+           const report='E-Estekhdam discovered='+discovered.size+' '+safe+' errors='+Number(rejected.errors)
+           console.log('::notice::'+report)
+           await writeFile(process.env.GITHUB_STEP_SUMMARY,report+'\\n\\n',{flag:'a'})
+          }
+          `+end)
+          if(!src.includes(nav)||!src.includes(end))console.log('::warning::Partial diagnostics')
+          fs.writeFileSync('crawler.mjs',updated)
+          DIAG
+            node --check crawler.mjs
+          fi
           : > v7-counts
           rc=0
           node crawler.mjs > crawler-private.log 2>&1 || rc=$?
+          grep -E '^::(notice|warning)::E-Estekhdam [a-zA-Z0-9_= |]+$' crawler-private.log | head -30 || true
           rm -f crawler-private.log
           fresh=$(grep -c '^accepted base$' v7-counts || true)
           edits=$(grep -c '^accepted revision$' v7-counts || true)
