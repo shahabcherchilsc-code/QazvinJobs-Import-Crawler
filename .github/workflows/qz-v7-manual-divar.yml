@@ -407,6 +407,8 @@ jobs:
                   if(source==='e-estekhdam'){
                    probe36(cleaned,source,'listed')
                    const listing=new URL(page.url())
+                   if(!/^(www[.])?e-estekhdam[.]com$/.test(listing.hostname)||!/^[/]jobs[/]استخدام-در-قزوین[/]?$/.test(decodeURIComponent(listing.pathname)))continue
+                   cards38.set(sourceId(cleaned,source),row.context)
                    if(/^(www[.])?e-estekhdam[.]com$/.test(listing.hostname)&&/^[/]jobs[/]استخدام-در-قزوین[/]?$/.test(decodeURIComponent(listing.pathname))&&applicationDecision(row.applicationPolicy,sourceId(cleaned,source))==='eligible')local36.add(sourceId(cleaned,source))
                   }""")
           repl('          const badgeId = sourceId(cleaned, source);',"          probe36(cleaned,source,'easy_apply');const badgeId = sourceId(cleaned, source);")
@@ -422,6 +424,17 @@ jobs:
           repl("const trace36=new Set()", """const trace36=new Set()
           process.on('exit',()=>{if(activeSources.includes('e-estekhdam'))console.log('::notice::E-Estekhdam k6hhsw '+([...trace36].join(' ')||'not_listed'))})
           """)
+          repl('const trace36=new Set()',"const cards38=new Map()\nfunction location38(card,url,data,base,cities){\n const norm=v=>String(v||'').replace(/[۰-۹٠-٩]/g,x=>x.charCodeAt(0)&15).replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[\u200c\\s-]+/gu,' ').trim()\n let slug=''\n try{slug=decodeURIComponent(new URL(url).pathname)}catch{}\n const list=[base,data].filter(Boolean)\n const text=norm([slug,card,...list.flatMap(d=>[d.title,d.structured?.source_intro,d.sourceDescriptionText])].join(' '))\n if(/(?:\\d+|چند|تمامی|همه|تمام)\\s*استان|سراسر (?:ایران|کشور)|کل کشور|جذب سراسری|استخدام سراسری/u.test(text))return 'national'\n const names=[...new Set([...cities,'مهرگان','کاسپین','شهر صنعتی البرز','شهرک صنعتی البرز'].map(norm))]\n const local=v=>names.some(n=>(' '+norm(v).replace(/[،,؛:|()/.]/g,' ')+' ').includes(' '+n+' '))\n const work=list.flatMap(d=>[d.labelValues?.['محل کار'],d.labelValues?.['محل خدمت'],d.structured?.address_detail,d.labelValues?.['آدرس']]).map(norm).filter(Boolean)\n const outside=/(?:^|[ ،:])(?:تهران|کرج|زنجان|گیلان|رشت|همدان|قم|اصفهان|مرکزی|ساوه|اراک|مشهد|تبریز|شیراز|استان البرز)(?:$|[ ،؛.])/u\n if(work.some(v=>outside.test(v)))return 'outside'\n const targets=[...text.matchAll(/(?:جهت کار در|برای کار در|محل (?:کار|خدمت|فعالیت)|جهت فعالیت در|جهت اشتغال در)\\s*[:：]?\\s*(?:در )?([^،؛.]{2,60})/gu)]\n if(targets.some(m=>!local(m[1])||outside.test(m[1])))return 'outside'\n if(work.some(local)||targets.some(m=>local(m[1])))return 'local'\n if(list.some(d=>local(d.labelValues?.['شهر'])||local(d.cityExact))&&!work.length)return 'local'\n if(/(?:جذب|استخدام|نیرو) از (?:استان |شهر )?قزوین/u.test(text))return 'unclear'\n if(list.some(d=>local(d.title)||local(d.structured?.source_intro))||local(card))return 'local'\n return 'unclear'\n}\nconst trace36=new Set()")
+          repl('   const cityResolution = resolveCityFromData(data, source, url);',r'''   if(source==='e-estekhdam'){
+               const key=sourceId(url,source)
+               const why=cards38.has(key)?location38(cards38.get(key),url,data,baseData,cities):'unclear'
+               if(why!=='local'){
+                await writeFile('v7-counts','review region_'+why+'\n',{flag:'a'})
+                probe36(url,source,why)
+                continue
+               }
+             }
+             const cityResolution = resolveCityFromData(data, source, url);''')
           p.write_text(s)
           PY
           node --check freshness.mjs
@@ -437,6 +450,8 @@ jobs:
           QZIH_IMPORT_TOKEN: ${{ secrets.QZ_IMPORT_TOKEN }}
           QZIH_SOURCES: ${{ matrix.source }}
           QZIH_MAX_ACCEPT: ${{ matrix.source == 'divar' && '10' || '5' }}
+          QZIH_EESTEKHDAM_SEARCH_URL: 'https://www.e-estekhdam.com/jobs/%D8%A7%D8%B3%D8%AA%D8%AE%D8%AF%D8%A7%D9%85-%D8%AF%D8%B1-%D9%82%D8%B2%D9%88%DB%8C%D9%86?sort=%D8%AC%D8%AF%DB%8C%D8%AF%D8%AA%D8%B1%DB%8C%D9%86'
+          QZIH_EESTEKHDAM_PREFER_NEWEST: '0'
           QZIH_MAX_PAGES: ${{ matrix.source == 'divar' && '8' || '4' }}
           QZIH_MAX_CANDIDATES: ${{ matrix.source == 'divar' && '160' || '80' }}
           QZIH_RUN_LIMIT_MINUTES: '20'
@@ -506,7 +521,7 @@ jobs:
             const stats=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
             console.log('صفحه‌های بررسی‌شده '+Number(stats.inspected)+'، قدیمی '+Number(stats.too_old)+'، بدون تماس '+Number(stats.no_contact)+'، خطای پردازش '+Number(stats.errors)+'\n')
           }
-          for(const [key,label] of Object.entries({'pending city':'نیازمند انتخاب شهر پیش از انتشار (پیش از پاسخ سرور)','review unresolved_work_city':'شهر محل کار مشخص نشد یا خارج از محدوده بود','review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
+          for(const [key,label] of Object.entries({'review region_national':'جذب چنداستانی یا سراسری','review region_outside':'محل کار خارج استان یا متعارض','review region_unclear':'محل کار تأیید نشد','pending city':'نیازمند انتخاب شهر پیش از انتشار (پیش از پاسخ سرور)','review unresolved_work_city':'شهر محل کار مشخص نشد یا خارج از محدوده بود','review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
             if(count(key))console.log('- '+label+' — '+count(key))
           }
           console.log('\nیک آگهی ممکن است چند مورد ناقص داشته باشد. تعداد فیلدهای ناقص را با تعداد آگهی‌ها جمع نکنید.')
