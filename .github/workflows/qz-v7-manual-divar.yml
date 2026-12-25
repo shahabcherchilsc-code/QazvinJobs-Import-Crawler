@@ -94,6 +94,29 @@ jobs:
           # Maintain raw fields, remove exact gallery/navigation lines only; never use full page description.
           a=s.index('async function sendBatch(');b=s.index('async function loadDivarAuthState(',a)
           s=s[:a]+"async function sendBatch(items){\n if(!Array.isArray(items))throw Error('Invalid batch');\n const results=[];\n for(const item of items){\n  if(item?.role!=='employer'){results.push({status:'skipped_seeker'});continue}\n  try{\n   const {source,source_id,url,title,role,city,content_text,source_category,fields,contact_review_required,description_suspicious}=item;\n   if(!source||!source_id||!title||typeof content_text!=='string')throw Error('invalid_identity');\n   const list=(k,n)=>Array.isArray(item.contacts?.[k])?item.contacts[k].filter(x=>typeof x==='string'&&x.trim()).slice(0,n):[];\n   const emails=list('emails',1).filter(x=>item.emailExplicit===true||content_text.includes(x));\n   const row={source,source_id,url,title,role,city,content_text,source_category,fields,contact_review_required,description_suspicious,\n    status:'draft',contacts:{phones:list('phones',2),emails,telegram:list('telegram',1),whatsapp:list('whatsapp',1),sms:source==='divar'?[]:list('sms',1)},emailExplicit:!!emails.length,fetchedAt:new Date().toISOString()};\n   if(!['divar','e-estekhdam'].includes(source)||!content_text.trim()||row.status!=='draft')throw Error('invalid_identity');\n   if(source==='divar'&&contact_review_required){row.contacts={phones:[],emails:[],telegram:[],whatsapp:[],sms:[]};row.emailExplicit=false;const safe={...fields};for(const key of Object.keys(safe))if(/phone|mobile|telegram|whatsapp|email|^sms|contact/i.test(key))delete safe[key];row.fields=safe;}\n   if(description_suspicious||(source!=='divar'&&(contact_review_required||!Object.values(row.contacts).some(a=>a.length)))){await writeFile('v7-counts','review missing_verified_contact_or_content\\n',{flag:'a'});results.push({status:'skipped_unverified'});continue}\n   if(source==='divar'&&!Object.values(row.contacts).some(a=>a.length))row.contact_review_required=true;\n   if(source==='divar'){const manual=row.contact_review_required===true;Object.assign(row,{manual_contact_required:manual,direct_contact:!manual&&item.direct_contact===true,platform_contact_only:manual,contact_review_label:item.contact_review_label,source_is_job:item.source_is_job,source_job_gate:item.source_job_gate,source_job_gate_version:item.source_job_gate_version,source_category_evidence:item.source_category_evidence});}\n   const r=await fetch(ENDPOINT,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),headers:{'X-QZIH-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify({items:[row],run:{id:process.env.GITHUB_RUN_ID,number:process.env.GITHUB_RUN_NUMBER,attempt:process.env.GITHUB_RUN_ATTEMPT,repo:process.env.GITHUB_REPOSITORY}})});\n   if(r.status===422){const detail=await r.json().catch(()=>null);const msg=String(detail?.code||detail?.message||detail?.error||'');const reason=/contact|phone|تماس|تلفن/i.test(msg)?'contact':/source_id|identity|url|شناسه/i.test(msg)?'identity':/description|content|توضیح/i.test(msg)?'description':/category|دسته/i.test(msg)?'category':'unspecified';await writeFile('v7-counts','review rejected_'+reason+(row.manual_contact_required?'_manual':'_direct')+'\\n',{flag:'a'});}\n   if(!r.ok)throw Error('http_'+r.status);\n   const json=await r.json(),out=json.results?.[0];\n   if(json.results?.length!==1||!['accepted','duplicates'].includes(out?.status))throw Error('invalid_response');\n   const count=async s=>writeFile('v7-counts',s+'\\n',{flag:'a'});\n   await count(out.status+' '+(out.changed?'revision':'base'));\n   for(const [k,v] of Object.entries({city,source_category,fields,content_text})){\n    if(!v||typeof v==='object'&&!Object.keys(v).length||typeof v==='string'&&!v.trim())await count('missing '+k);\n   }\n   if(Array.isArray(out.missing))for(const k of out.missing)if(/^[a-zA-Z]{1,40}$/.test(k))await count('receiver_missing '+k);\n   results.push(out);\n  }catch(e){\n   process.exitCode=1;\n   const code=/^(invalid_response|http_\\d{3}|invalid_identity)$/.test(e.message)?e.message:'transport_or_data';\n   await writeFile('v7-counts','error '+code+'\\n',{flag:'a'});\n   throw Error('V7 '+code);\n  }\n }\n return {results};\n}\n"+"\nasync function sendDiagnostics(){return true}\n"+s[b:]
+          repl(" const fallback = sourceCityFallback(source, url);",r"""
+           if(source==='e-estekhdam' && !String(data.cityExact||data.structured?.city_name||data.structured?.source_city||'').trim()){
+            const clean=x=>String(x||'').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim()
+            const found=new Set()
+            const labels=data.labelValues||{}, st=data.structured||{}
+            for(const v of [labels['محل کار'],labels['موقعیت مکانی'],st.address_detail,labels['آدرس']]){
+             const value=clean(v).replace(/^استان قزوین\s*[,،-]\s*/,'').replace(/^(?:شهر|شهرستان)\s*[:：]?\s+/,'')
+             if(!value)continue
+             const first=value.split(/\s*[,،|؛–-]\s*/)[0]
+             const city=cities.find(c=>clean(c)===first)
+             if(city)found.add(clean(city))
+             else if(v===labels['محل کار']||v===labels['موقعیت مکانی'])return {city:'',source:'unresolved'}
+            }
+            if(!found.size){
+             const intro=clean(st.source_intro)
+             const m=intro.match(/(?:محل کار|محل خدمت|موقعیت شغلی در شهر|در شهر)\s*[:：]?\s+([^،؛,.|]+)/u)
+             if(m&&cities.some(c=>clean(c)===m[1].trim()))found.add(m[1].trim())
+            }
+            if(found.size===1)return {city:[...found][0].replace('بوئین زهرا','بوئین‌زهرا'),source:'explicit_work_city'}
+           }
+           const fallback = sourceCityFallback(source, url);""")
+          repl('     rejected.noLocation++;',r"""     if(source==='e-estekhdam')await writeFile('v7-counts','review unresolved_work_city\n',{flag:'a'});
+               rejected.noLocation++;""")
           p.write_text(s)
           p=Path('source-parser.mjs')
           s=p.read_text()
@@ -354,7 +377,17 @@ jobs:
            assert.equal(j.responsibilities,'کنترل قطعات');assert.equal(j.address_detail,'شهرک صنعتی کاسپین');assert.equal(j.work_hours,'۸ تا ۱۶');assert.match(j.requirements,/مکانیک/);
           });
           ''')
+
+          p=Path('freshness.mjs')
+          s=p.read_text()
+          repl('const cardComplete = titleText.length >= 2 && cardText.length >= titleText.length + 10;',"""const cardComplete = titleText.length >= 2 && (cardText.length >= titleText.length + 10 ||
+            (source==='e-estekhdam' && !!ownId && !!titleNode && cardText.length>titleText.length && best.getClientRects().length>0));""")
+          repl("best.querySelectorAll('span,small,", "best.querySelectorAll('span,small,div,b,em,strong,label,[aria-label],[title],")
+          repl(r"""return style.display !== 'none' && style.visibility !== 'hidden' && /^ارسال\s+آسان$/u.test(clean(node.innerText || node.textContent || ''));""",r"""return style.display!=='none' && style.visibility!=='hidden' && node.getClientRects().length>0 &&
+           [node.innerText,node.getAttribute('aria-label'),node.getAttribute('title')].some(v=>/^ارسال\s*آسان$/u.test(clean(v)));""")
+          p.write_text(s)
           PY
+          node --check freshness.mjs
           node --check crawler.mjs
           node --check source-parser.mjs
           npm install --ignore-scripts --no-audit --no-fund
@@ -435,7 +468,7 @@ jobs:
             const stats=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
             console.log('صفحه‌های بررسی‌شده '+Number(stats.inspected)+'، قدیمی '+Number(stats.too_old)+'، بدون تماس '+Number(stats.no_contact)+'، خطای پردازش '+Number(stats.errors)+'\n')
           }
-          for(const [key,label] of Object.entries({'review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
+          for(const [key,label] of Object.entries({'review unresolved_work_city':'شهر محل کار مشخص نشد یا خارج از محدوده بود','review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
             if(count(key))console.log('- '+label+' — '+count(key))
           }
           console.log('\nیک آگهی ممکن است چند مورد ناقص داشته باشد. تعداد فیلدهای ناقص را با تعداد آگهی‌ها جمع نکنید.')
