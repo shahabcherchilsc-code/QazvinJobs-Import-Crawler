@@ -386,6 +386,42 @@ jobs:
           repl(r"""return style.display !== 'none' && style.visibility !== 'hidden' && /^ارسال\s+آسان$/u.test(clean(node.innerText || node.textContent || ''));""",r"""return style.display!=='none' && style.visibility!=='hidden' && node.getClientRects().length>0 &&
            [node.innerText,node.getAttribute('aria-label'),node.getAttribute('title')].some(v=>/^ارسال\s*آسان$/u.test(clean(v)));""")
           p.write_text(s)
+          p=Path('crawler.mjs')
+          s=p.read_text()
+          repl('const easyApplySeen = new Set();',"""const easyApplySeen = new Set();
+          const trace36=new Set()
+          const local36=new Set()
+          function probe36(url,source,stage){
+           if(source==='e-estekhdam'&&sourceId(url,source)==='k6hhsw')trace36.add(stage)
+          }
+          function pending36(source,url,data){
+           if(source!=='e-estekhdam'||!local36.has(sourceId(url,source)))return false
+           const f=data.structured||{},labels=data.labelValues||{}
+           const city=String(data.cityExact||f.city_name||f.source_city||labels['شهر']||'').trim()
+           if(city&&city!==String(labels['محل کار']||'').trim()&&!/^(?:نامشخص|اعلام نشده|استان قزوین|[-—])$/.test(city)&&!city.includes('قزوین'))return false
+           const text=[data.title,city,f.address_detail,labels['محل کار'],f.source_intro].join(' ')
+           if(/(?:استان|شهر|محل کار)\\s*[:：]?\\s*(?:تهران|البرز|زنجان|گیلان|همدان|کرج|قم|اصفهان|مرکزی)/u.test(text))return false
+           return true
+          }""")
+          repl('        const cleaned = cleanUrl(row.href);',"""        const cleaned = cleanUrl(row.href);
+                  if(source==='e-estekhdam'){
+                   probe36(cleaned,source,'listed')
+                   const listing=new URL(page.url())
+                   if(/^(www[.])?e-estekhdam[.]com$/.test(listing.hostname)&&/^[/]jobs[/]استخدام-در-قزوین[/]?$/.test(decodeURIComponent(listing.pathname))&&applicationDecision(row.applicationPolicy,sourceId(cleaned,source))==='eligible')local36.add(sourceId(cleaned,source))
+                  }""")
+          repl('          const badgeId = sourceId(cleaned, source);',"          probe36(cleaned,source,'easy_apply');const badgeId = sourceId(cleaned, source);")
+          repl(' const [url, source] = candidates[index];'," const [url, source] = candidates[index];probe36(url,source,'candidate');")
+          for key in ['too_old','unknown_age','no_contact','previously_imported','identity_mismatch','no_location','inspected']:
+           a='sourceStats[source].'+key+'++;'
+           s=s.replace(a,"{"+a+"probe36(url,source,'"+key+"');}")
+          repl("   if (!city) {", """   if(!city&&pending36(source,url,data)){
+               probe36(url,source,'city_pending')
+               await writeFile('v7-counts','pending city\\n',{flag:'a'})
+             }else if (!city) {""")
+          repl("   await count(out.status+", "   probe36(url,source,out.status);await count(out.status+")
+          repl("console.log('CRAWLER VERSION", """process.on('exit',()=>{if(activeSources.includes('e-estekhdam'))console.log('::notice::E-Estekhdam k6hhsw '+([...trace36].join(' ')||'not_listed'))})
+          console.log('CRAWLER VERSION""")
+          p.write_text(s)
           PY
           node --check freshness.mjs
           node --check crawler.mjs
@@ -446,6 +482,7 @@ jobs:
           rc=0
           node crawler.mjs > crawler-private.log 2>&1 || rc=$?
           grep -E '^::(notice|warning)::E-Estekhdam [a-zA-Z0-9_= |]+$' crawler-private.log | head -30 || true
+          grep -E '^::notice::E-Estekhdam k6hhsw [a-z_ ]+$' crawler-private.log >> "$GITHUB_STEP_SUMMARY" || true
           rm -f crawler-private.log
           fresh=$(grep -c '^accepted base$' v7-counts || true)
           edits=$(grep -c '^accepted revision$' v7-counts || true)
@@ -468,7 +505,7 @@ jobs:
             const stats=JSON.parse(fs.readFileSync('run-summary.json')).sources[process.env.QZIH_SOURCES]
             console.log('صفحه‌های بررسی‌شده '+Number(stats.inspected)+'، قدیمی '+Number(stats.too_old)+'، بدون تماس '+Number(stats.no_contact)+'، خطای پردازش '+Number(stats.errors)+'\n')
           }
-          for(const [key,label] of Object.entries({'review unresolved_work_city':'شهر محل کار مشخص نشد یا خارج از محدوده بود','review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
+          for(const [key,label] of Object.entries({'pending city':'نیازمند انتخاب شهر پیش از انتشار (پیش از پاسخ سرور)','review unresolved_work_city':'شهر محل کار مشخص نشد یا خارج از محدوده بود','review position_mismatch':'اختلاف تعداد شغل‌ها','review missing_description':'شرح ناکافی','review missing_verified_contact_or_content':'تماس یا متن نامعتبر','receiver_missing categoryId':'دسته شغلی','receiver_missing cooperationType':'نوع همکاری','receiver_missing cityId':'شهر','missing source_category':'دسته در منبع'})){
             if(count(key))console.log('- '+label+' — '+count(key))
           }
           console.log('\nیک آگهی ممکن است چند مورد ناقص داشته باشد. تعداد فیلدهای ناقص را با تعداد آگهی‌ها جمع نکنید.')
