@@ -419,8 +419,9 @@ jobs:
                await writeFile('v7-counts','pending city\\n',{flag:'a'})
              }else if (!city) {""")
           repl("   await count(out.status+", "   probe36(url,source,out.status);await count(out.status+")
-          repl("console.log('CRAWLER VERSION", """process.on('exit',()=>{if(activeSources.includes('e-estekhdam'))console.log('::notice::E-Estekhdam k6hhsw '+([...trace36].join(' ')||'not_listed'))})
-          console.log('CRAWLER VERSION""")
+          repl("const trace36=new Set()", """const trace36=new Set()
+          process.on('exit',()=>{if(activeSources.includes('e-estekhdam'))console.log('::notice::E-Estekhdam k6hhsw '+([...trace36].join(' ')||'not_listed'))})
+          """)
           p.write_text(s)
           PY
           node --check freshness.mjs
